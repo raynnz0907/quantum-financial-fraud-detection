@@ -1,0 +1,79 @@
+# Python & Virtual Environments
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+.Python
+.venv/
+venv/
+ENV/
+build/
+develop-eggs/
+dist/
+downloads/
+eggs/
+.eggs/
+lib/
+lib64/
+parts/
+sdist/
+var/
+wheels/
+*.egg-info/
+.installed.cfg
+*.egg
+.pytest_cache/
+.coverage
+htmlcov/
+
+# Environment Variables, Secrets & Credentials
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.crt
+*.cer
+*.p12
+*.pfx
+*.jks
+*.secret
+secrets/
+credentials*.json
+*service_account*.json
+
+# Databases & Local Data
+*.db
+*.db-journal
+*.db-wal
+*.sqlite
+*.sqlite3
+data/raw/
+data/processed/
+!data/samples/
+!data/samples/*.csv
+
+# Trained Models & Binary Artifacts
+models/
+*.joblib
+*.pkl
+*.bin
+
+# Frontend
+frontend/node_modules/
+frontend/dist/
+frontend/.vite/
+frontend/*.local
+
+# Notebooks & Checkpoints
+.ipynb_checkpoints/
+
+# IDE, OS & Logs
+.vscode/
+.idea/
+*.swp
+*.swo
+.DS_Store
+Thumbs.db
+logs/
+*.log
