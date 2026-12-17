@@ -41,8 +41,8 @@ class Settings(BaseSettings):
     anomaly_threshold: float = 0.65
     risk_low_max: int = 39
     risk_medium_max: int = 69
-    quantum_max_qubits: int = 4
-    quantum_subset_size: int = 200
+    quantum_max_qubits: int = 6
+    quantum_subset_size: int = 300
 
     @field_validator("log_level")
     @classmethod

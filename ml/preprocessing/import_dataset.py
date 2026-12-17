@@ -8,7 +8,7 @@ from pathlib import Path
 
 from backend.app.database.session import configure_database, get_session_factory, init_db
 from backend.app.services.dataset_service import ingest_csv_dataset
-from backend.app.services.ml_service import train_classical_models_from_db
+from backend.app.services.ml_service import train_models_from_db
 
 
 def main() -> None:
@@ -31,7 +31,37 @@ def main() -> None:
     parser.add_argument(
         "--train",
         action="store_true",
-        help="Run Milestone 2 training (Random Forest, XGBoost, Logistic Regression, Isolation Forest) after import.",
+        help="Run classical ML + Isolation Forest training after import.",
+    )
+    parser.add_argument(
+        "--train-quantum",
+        action="store_true",
+        help="Also train the Qiskit Aer Variational Quantum Classifier (VQC) after import.",
+    )
+    parser.add_argument(
+        "--qubits",
+        type=int,
+        default=6,
+        choices=[4, 5, 6],
+        help="Number of qubits/features for Quantum VQC (4-6, default: 6).",
+    )
+    parser.add_argument(
+        "--quantum-subset",
+        type=int,
+        default=300,
+        help="Stratified training subset size for Quantum VQC simulation (default: 300).",
+    )
+    parser.add_argument(
+        "--quantum-eval-subset",
+        type=int,
+        default=250,
+        help="Stratified evaluation subset size for Quantum VQC simulation (default: 250).",
+    )
+    parser.add_argument(
+        "--quantum-maxiter",
+        type=int,
+        default=90,
+        help="COBYLA optimizer max iterations for Quantum VQC (default: 90).",
     )
     parser.add_argument(
         "--no-tune",
@@ -73,17 +103,24 @@ def main() -> None:
             )
         )
 
-        if args.train:
-            train_report = train_classical_models_from_db(
+        if args.train or args.train_quantum:
+            train_report = train_models_from_db(
                 db,
                 tune_hyperparameters=not args.no_tune,
+                include_classical=args.train,
+                include_quantum=args.train_quantum,
+                quantum_qubits=args.qubits,
+                quantum_subset_size=args.quantum_subset,
+                quantum_eval_subset_size=args.quantum_eval_subset,
+                quantum_maxiter=args.quantum_maxiter,
             )
             print("\nModel Evaluation Summary:")
             for m in train_report["models"]:
                 print(
                     f"  {m['model_name']:20s} | acc={m['accuracy']:.4f} "
                     f"prec={m['precision']:.4f} rec={m['recall']:.4f} "
-                    f"f1={m['f1_score']:.4f} roc_auc={m['roc_auc']} pr_auc={m['pr_auc']}"
+                    f"f1={m['f1_score']:.4f} roc_auc={m['roc_auc']} pr_auc={m['pr_auc']} "
+                    f"train_t={m['training_time_sec']:.2f}s"
                 )
 
 

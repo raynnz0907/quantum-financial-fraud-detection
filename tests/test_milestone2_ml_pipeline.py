@@ -202,10 +202,10 @@ def test_ml_training_and_performance_api_end_to_end(isolated_api_client: TestCli
     )
     assert load_resp.status_code == 201
 
-    # Train models via API
+    # Train classical + anomaly models via API
     train_resp = isolated_api_client.post(
         "/api/models/train",
-        json={"test_size": 0.2, "tune_hyperparameters": False},
+        json={"test_size": 0.2, "tune_hyperparameters": False, "include_quantum": False},
     )
     assert train_resp.status_code == 200
     train_data = train_resp.json()
