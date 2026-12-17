@@ -70,18 +70,17 @@ python -m pip install --upgrade pip
 pip install -r requirements.txt
 ```
 
-### 2. Environment Variables & PostgreSQL Configuration
+### 2. Environment Variables & SQLite Database Configuration
 
 1. Copy `.env.example` to `.env`:
    ```powershell
    Copy-Item .env.example .env
    ```
-2. Create the PostgreSQL database (PostgreSQL 14+):
-   ```sql
-   CREATE DATABASE quantum_fraud_db;
+2. By default, the backend uses a local **SQLite** database configured in `.env`:
+   ```env
+   DATABASE_URL=sqlite:///./data/quantum_fraud.db
    ```
-3. Update `DATABASE_URL` or `POSTGRES_*` values in `.env` to match your PostgreSQL credentials.
-   - If PostgreSQL is offline during local evaluation and `USE_SQLITE_FALLBACK=true` in `.env`, the backend automatically falls back to a local SQLite database at `data/quantum_fraud_dev.db` and reports `sqlite_fallback` in `GET /health`. Set `USE_SQLITE_FALLBACK=false` to enforce strict PostgreSQL connectivity.
+   Tables are created automatically on startup (`init_db()`).
 
 ### 3. Run the FastAPI Backend (Milestone 1)
 

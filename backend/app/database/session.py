@@ -4,7 +4,7 @@ from collections.abc import Generator
 from pathlib import Path
 from typing import Any
 
-from sqlalchemy import create_engine, text
+from sqlalchemy import create_engine, event, text
 from sqlalchemy.engine import Engine
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import DeclarativeBase, Session, sessionmaker
@@ -26,23 +26,29 @@ _active_backend: str = "uninitialized"
 
 def _build_engine(database_url: str) -> Engine:
     connect_args: dict[str, Any] = {}
-    if database_url.startswith("sqlite"):
+    is_sqlite = database_url.startswith("sqlite")
+    if is_sqlite:
         db_path = database_url.replace("sqlite:///", "", 1)
         if db_path and db_path != ":memory:":
             Path(db_path).parent.mkdir(parents=True, exist_ok=True)
         connect_args["check_same_thread"] = False
-    else:
-        connect_args["connect_timeout"] = 3
 
-    return create_engine(
+    engine = create_engine(
         database_url,
         pool_pre_ping=True,
         connect_args=connect_args,
     )
+    if is_sqlite:
+        @event.listens_for(engine, "connect")
+        def _enable_sqlite_fk(dbapi_connection, _connection_record):
+            cursor = dbapi_connection.cursor()
+            cursor.execute("PRAGMA foreign_keys=ON")
+            cursor.close()
+    return engine
 
 
 def configure_database(database_url: str | None = None) -> Engine:
-    """Initialize SQLAlchemy engine, probing PostgreSQL first with optional SQLite fallback."""
+    """Initialize SQLAlchemy engine using SQLite (or explicit DATABASE_URL)."""
     global _engine, _SessionLocal, _active_backend
     settings = get_settings()
 
@@ -50,43 +56,11 @@ def configure_database(database_url: str | None = None) -> Engine:
         _engine.dispose()
 
     target_url = database_url or settings.configured_database_url
-    candidate_engine = _build_engine(target_url)
-
-    if target_url.startswith("sqlite"):
-        _engine = candidate_engine
-        _SessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=_engine)
-        _active_backend = "sqlite"
-        logger.info("Configured SQLite database backend.")
-        return _engine
-
-    try:
-        with candidate_engine.connect() as conn:
-            conn.execute(text("SELECT 1"))
-        _engine = candidate_engine
-        _SessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=_engine)
-        _active_backend = "postgresql"
-        logger.info(
-            "Connected to PostgreSQL at %s:%s/%s",
-            settings.postgres_host,
-            settings.postgres_port,
-            settings.postgres_db,
-        )
-        return _engine
-    except SQLAlchemyError as exc:
-        candidate_engine.dispose()
-        if not settings.use_sqlite_fallback:
-            logger.error("PostgreSQL connection failed and SQLite fallback is disabled: %s", exc)
-            raise
-
-        logger.warning(
-            "PostgreSQL unavailable (%s). Falling back to local SQLite database at %s",
-            exc,
-            settings.sqlite_fallback_url,
-        )
-        _engine = _build_engine(settings.sqlite_fallback_url)
-        _SessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=_engine)
-        _active_backend = "sqlite_fallback"
-        return _engine
+    _engine = _build_engine(target_url)
+    _SessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=_engine)
+    _active_backend = "sqlite" if target_url.startswith("sqlite") else "sqlalchemy"
+    logger.info("Configured %s database backend.", _active_backend)
+    return _engine
 
 
 def get_engine() -> Engine:

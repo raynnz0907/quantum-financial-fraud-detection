@@ -30,16 +30,8 @@ class Settings(BaseSettings):
     api_key: str = Field(default="", description="API key required when api_auth_enabled is True.")
     cors_origins: str = "http://localhost:5173,http://127.0.0.1:5173,http://localhost:3000"
 
-    # PostgreSQL / SQLAlchemy
-    postgres_host: str = "localhost"
-    postgres_port: int = 5432
-    postgres_db: str = "quantum_fraud_db"
-    postgres_user: str = "postgres"
-    postgres_password: str = ""
-    database_url: str = ""
-
-    use_sqlite_fallback: bool = True
-    sqlite_fallback_url: str = f"sqlite:///{(PROJECT_ROOT / 'data' / 'quantum_fraud_dev.db').as_posix()}"
+    # Database (SQLite primary by default; configurable via DATABASE_URL)
+    database_url: str = f"sqlite:///{(PROJECT_ROOT / 'data' / 'quantum_fraud.db').as_posix()}"
 
     # Dataset & Uploads
     max_upload_size_mb: int = 100
@@ -63,17 +55,13 @@ class Settings(BaseSettings):
 
     @property
     def configured_database_url(self) -> str:
-        if self.database_url.strip():
-            return self.database_url.strip()
-        if self.postgres_password:
-            return (
-                f"postgresql+psycopg2://{self.postgres_user}:{self.postgres_password}"
-                f"@{self.postgres_host}:{self.postgres_port}/{self.postgres_db}"
-            )
-        return (
-            f"postgresql+psycopg2://{self.postgres_user}"
-            f"@{self.postgres_host}:{self.postgres_port}/{self.postgres_db}"
-        )
+        url = self.database_url.strip()
+        if not url:
+            return f"sqlite:///{(PROJECT_ROOT / 'data' / 'quantum_fraud.db').as_posix()}"
+        if url.startswith("sqlite:///./"):
+            rel_path = url.replace("sqlite:///./", "", 1)
+            return f"sqlite:///{(PROJECT_ROOT / rel_path).as_posix()}"
+        return url
 
     @property
     def max_upload_bytes(self) -> int:
