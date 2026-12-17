@@ -11,25 +11,34 @@ class TrainModelsRequest(BaseModel):
     anomaly_threshold: float | None = Field(default=None, ge=0.0, le=1.0)
     include_classical: bool = True
     include_quantum: bool = True
-    quantum_qubits: int = Field(default=6, ge=4, le=6)
-    quantum_subset_size: int = Field(default=300, ge=20, le=1000)
-    quantum_eval_subset_size: int = Field(default=250, ge=20, le=1000)
-    quantum_shots: int = Field(default=512, ge=64, le=2048)
-    quantum_maxiter: int = Field(default=90, ge=10, le=250)
+    quantum_qubits: int = Field(default=8, ge=4, le=12)
+    quantum_subset_size: int = Field(default=400, ge=20, le=1000)
+    quantum_eval_subset_size: int = Field(default=300, ge=20, le=1000)
+    quantum_simulation_mode: str = Field(default="shot_based")
+    quantum_shots: int = Field(default=1024, ge=64, le=2048)
+    quantum_maxiter: int = Field(default=80, ge=10, le=250)
     quantum_entanglement: str = Field(default="linear")
+    quantum_rotation_gates: str = Field(default="ry")
+    quantum_ansatz_reps: int = Field(default=2, ge=1, le=4)
+    quantum_optimizer: str = Field(default="COBYLA")
+    quantum_learning_rate: float | None = Field(default=0.25, gt=0.0, le=2.0)
 
 
 class TrainQuantumRequest(BaseModel):
     test_size: float = Field(default=0.2, ge=0.1, le=0.5)
-    num_qubits: int = Field(default=6, ge=4, le=6)
+    num_qubits: int = Field(default=8, ge=4, le=12)
     feature_map_reps: int = Field(default=1, ge=1, le=3)
-    ansatz_reps: int = Field(default=3, ge=1, le=4)
+    ansatz_reps: int = Field(default=2, ge=1, le=4)
     ansatz_type: str = Field(default="RealAmplitudes")
+    rotation_gates: str = Field(default="ry")
     entanglement: str = Field(default="linear")
-    shots: int = Field(default=512, ge=64, le=2048)
-    maxiter: int = Field(default=90, ge=10, le=250)
-    train_subset_size: int = Field(default=300, ge=20, le=1000)
-    eval_subset_size: int = Field(default=250, ge=20, le=1000)
+    simulation_mode: str = Field(default="shot_based")
+    shots: int = Field(default=1024, ge=64, le=2048)
+    optimizer_name: str = Field(default="COBYLA")
+    learning_rate: float | None = Field(default=0.25, gt=0.0, le=2.0)
+    maxiter: int = Field(default=80, ge=10, le=250)
+    train_subset_size: int = Field(default=400, ge=20, le=1000)
+    eval_subset_size: int = Field(default=300, ge=20, le=1000)
 
 
 class ConfusionMatrixSchema(BaseModel):

@@ -118,9 +118,30 @@ def test_quantum_vqc_aer_training_persistence_and_comparison(tmp_path: Path) -> 
     np.testing.assert_allclose(probs.sum(axis=1), np.ones(5), atol=1e-4)
 
     expl = reloaded.explain_prediction(feats.iloc[[-1]])
-    assert expl["execution_backend"] == "qiskit_aer_simulator"
+    assert expl["execution_backend"] in ("qiskit_shot_based_simulator", "qiskit_statevector_simulator")
     assert expl["is_hardware"] is False
     assert len(expl["qubit_encoding_and_sensitivity"]) == 4
+
+    # Verify statevector mode with rx_ry gates and NFT optimizer also trains & reloads cleanly
+    sv_dir = tmp_path / "models_sv"
+    sv_report = train_quantum_vqc_pipeline(
+        loaded.dataframe,
+        models_dir=sv_dir,
+        test_size=0.25,
+        num_qubits=4,
+        ansatz_reps=2,
+        rotation_gates="rx_ry",
+        optimizer_name="NFT",
+        maxiter=20,
+        simulation_mode="statevector",
+        train_subset_size=40,
+        eval_subset_size=24,
+    )
+    assert sv_report["simulation_mode"] == "statevector"
+    assert sv_report["execution_backend"] == "qiskit_statevector_simulator"
+    sv_reloaded = QuantumFraudVQC.load(sv_dir)
+    assert sv_reloaded.simulation_mode == "statevector"
+    assert sv_reloaded.predict_proba(feats.iloc[:3]).shape == (3, 2)
 
     # Verify classical vs quantum comparison
     comparison = build_model_comparison(models_dir)
@@ -152,6 +173,7 @@ def test_quantum_api_training_and_comparison_endpoints(isolated_quantum_client: 
             "quantum_qubits": 4,
             "quantum_subset_size": 48,
             "quantum_eval_subset_size": 30,
+            "quantum_simulation_mode": "shot_based",
             "quantum_shots": 128,
             "quantum_maxiter": 18,
         },

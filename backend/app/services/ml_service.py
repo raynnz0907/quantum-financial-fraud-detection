@@ -14,44 +14,20 @@ from sqlalchemy.orm import Session
 
 from backend.app.core.config import get_settings
 from backend.app.core.logging import get_logger
-from backend.app.database.models import ModelPrediction, Transaction
+from backend.app.database.models import ModelPrediction
+from backend.app.services.dataset_service import load_transactions_dataframe
 from ml.classical.trainer import (
     load_saved_classical_suite,
     train_classical_and_anomaly_suite,
 )
 from ml.evaluation.comparator import build_model_comparison
 from ml.preprocessing.pipeline import TransactionPreprocessor
-from ml.quantum.trainer import train_quantum_vqc_pipeline
-from ml.quantum.vqc_classifier import QuantumFraudVQC
 
 logger = get_logger(__name__)
 
 
 def _transactions_to_dataframe(db: Session) -> pd.DataFrame:
-    rows = db.scalars(select(Transaction).order_by(Transaction.timestamp.asc(), Transaction.id.asc())).all()
-    if not rows:
-        return pd.DataFrame()
-
-    return pd.DataFrame(
-        [
-            {
-                "transaction_id": tx.transaction_id,
-                "sender_account_id": tx.sender_account_id,
-                "receiver_account_id": tx.receiver_account_id,
-                "amount": tx.amount,
-                "transaction_type": tx.transaction_type,
-                "timestamp": tx.timestamp,
-                "status": tx.status,
-                "is_fraud_label": tx.is_fraud_label,
-                "old_balance_orig": tx.old_balance_orig,
-                "new_balance_orig": tx.new_balance_orig,
-                "old_balance_dest": tx.old_balance_dest,
-                "new_balance_dest": tx.new_balance_dest,
-                "is_synthetic": tx.is_synthetic,
-            }
-            for tx in rows
-        ]
-    )
+    return load_transactions_dataframe(db)
 
 
 def _persist_classical_predictions(db: Session, df: pd.DataFrame, models_dir: Path) -> int:
@@ -116,6 +92,8 @@ def _persist_quantum_predictions(
     max_score_rows: int = 1000,
 ) -> int:
     """Score transactions using the persisted Qiskit Aer VQC and store predictions in SQLite."""
+    from ml.quantum.vqc_classifier import QuantumFraudVQC
+
     preprocessor = TransactionPreprocessor.load(models_dir / "preprocessor.joblib")
     vqc_model = QuantumFraudVQC.load(models_dir)
 
@@ -147,11 +125,12 @@ def _persist_quantum_predictions(
             model_type="quantum",
             predicted_label=int(pred),
             probability_score=round(float(prob), 4),
-            execution_backend="qiskit_aer_simulator",
+            execution_backend=f"qiskit_{vqc_model.simulation_mode}_simulator",
             metadata_json={
                 "is_hardware": False,
+                "simulation_mode": vqc_model.simulation_mode,
                 "num_qubits": vqc_model.num_qubits,
-                "shots": vqc_model.shots,
+                "shots": vqc_model.shots if vqc_model.simulation_mode == "shot_based" else None,
                 "calibrated_threshold": round(vqc_model.decision_threshold, 4),
                 "selected_features": vqc_model.selected_features,
             },
@@ -171,14 +150,18 @@ def train_models_from_db(
     anomaly_threshold: float | None = None,
     include_classical: bool = True,
     include_quantum: bool = True,
-    quantum_qubits: int = 6,
-    quantum_subset_size: int = 300,
-    quantum_eval_subset_size: int = 250,
-    quantum_shots: int = 512,
-    quantum_maxiter: int = 90,
+    quantum_qubits: int = 8,
+    quantum_subset_size: int = 400,
+    quantum_eval_subset_size: int = 300,
+    quantum_simulation_mode: str = "shot_based",
+    quantum_shots: int = 1024,
+    quantum_maxiter: int = 80,
     quantum_entanglement: str = "linear",
-    quantum_ansatz_reps: int = 3,
+    quantum_ansatz_reps: int = 2,
     quantum_ansatz_type: str = "RealAmplitudes",
+    quantum_rotation_gates: str = "ry",
+    quantum_optimizer: str = "COBYLA",
+    quantum_learning_rate: float | None = 0.25,
 ) -> dict[str, Any]:
     """Train classical + anomaly and/or quantum VQC models on ingested transactions."""
     settings = get_settings()
@@ -225,6 +208,8 @@ def train_models_from_db(
 
     quantum_details: dict[str, Any] | None = None
     if include_quantum:
+        from ml.quantum.trainer import train_quantum_vqc_pipeline
+
         q_report = train_quantum_vqc_pipeline(
             df,
             models_dir=settings.models_dir,
@@ -232,8 +217,12 @@ def train_models_from_db(
             num_qubits=quantum_qubits,
             ansatz_reps=quantum_ansatz_reps,
             ansatz_type=quantum_ansatz_type,
+            rotation_gates=quantum_rotation_gates,
             entanglement=quantum_entanglement,
+            simulation_mode=quantum_simulation_mode,
             shots=quantum_shots,
+            optimizer_name=quantum_optimizer,
+            learning_rate=quantum_learning_rate,
             maxiter=quantum_maxiter,
             train_subset_size=quantum_subset_size,
             eval_subset_size=quantum_eval_subset_size,

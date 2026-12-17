@@ -59,3 +59,20 @@ class DatasetSummaryResponse(BaseModel):
     latest_dataset: DatasetInfoSchema | None = None
     datasets: list[DatasetInfoSchema] = Field(default_factory=list)
     database_backend: str
+
+
+class RawFileItemSchema(BaseModel):
+    filename: str
+    size_mb: float
+
+
+class RawFilesResponse(BaseModel):
+    files: list[RawFileItemSchema] = Field(default_factory=list)
+
+
+class LoadRawDatasetRequest(BaseModel):
+    filename: str = Field(..., min_length=1, max_length=255)
+    max_rows: int = Field(default=25000, ge=10, le=100000)
+    dataset_name: str | None = None
+    is_synthetic: bool = False
+    replace_existing: bool = False

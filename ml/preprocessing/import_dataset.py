@@ -41,27 +41,27 @@ def main() -> None:
     parser.add_argument(
         "--qubits",
         type=int,
-        default=6,
-        choices=[4, 5, 6],
-        help="Number of qubits/features for Quantum VQC (4-6, default: 6).",
+        default=8,
+        choices=[4, 5, 6, 8, 10, 12],
+        help="Number of qubits/features for Quantum VQC (default: 8).",
     )
     parser.add_argument(
         "--quantum-subset",
         type=int,
-        default=300,
-        help="Stratified training subset size for Quantum VQC simulation (default: 300).",
+        default=400,
+        help="Stratified training subset size for Quantum VQC simulation (default: 400).",
     )
     parser.add_argument(
         "--quantum-eval-subset",
         type=int,
-        default=250,
-        help="Stratified evaluation subset size for Quantum VQC simulation (default: 250).",
+        default=300,
+        help="Stratified evaluation subset size for Quantum VQC simulation (default: 300).",
     )
     parser.add_argument(
         "--quantum-maxiter",
         type=int,
-        default=90,
-        help="COBYLA optimizer max iterations for Quantum VQC (default: 90).",
+        default=80,
+        help="Optimizer max iterations for Quantum VQC (default: 80).",
     )
     parser.add_argument(
         "--no-tune",

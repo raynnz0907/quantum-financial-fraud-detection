@@ -60,9 +60,14 @@ def train_models(
             quantum_qubits=payload.quantum_qubits,
             quantum_subset_size=payload.quantum_subset_size,
             quantum_eval_subset_size=payload.quantum_eval_subset_size,
+            quantum_simulation_mode=payload.quantum_simulation_mode,
             quantum_shots=payload.quantum_shots,
             quantum_maxiter=payload.quantum_maxiter,
             quantum_entanglement=payload.quantum_entanglement,
+            quantum_ansatz_reps=payload.quantum_ansatz_reps,
+            quantum_rotation_gates=payload.quantum_rotation_gates,
+            quantum_optimizer=payload.quantum_optimizer,
+            quantum_learning_rate=payload.quantum_learning_rate,
         )
     except ValueError as exc:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
@@ -89,11 +94,15 @@ def train_quantum_model_only(
             quantum_qubits=payload.num_qubits,
             quantum_subset_size=payload.train_subset_size,
             quantum_eval_subset_size=payload.eval_subset_size,
+            quantum_simulation_mode=payload.simulation_mode,
             quantum_shots=payload.shots,
             quantum_maxiter=payload.maxiter,
             quantum_entanglement=payload.entanglement,
             quantum_ansatz_reps=payload.ansatz_reps,
             quantum_ansatz_type=payload.ansatz_type,
+            quantum_rotation_gates=payload.rotation_gates,
+            quantum_optimizer=payload.optimizer_name,
+            quantum_learning_rate=payload.learning_rate,
         )
     except ValueError as exc:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc

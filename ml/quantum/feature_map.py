@@ -1,4 +1,4 @@
-"""Quantum feature selection, mutual-information ranking, and ZZFeatureMap circuits."""
+"""Quantum feature selection, mutual-information ranking, and configurable circuits."""
 
 from __future__ import annotations
 
@@ -7,7 +7,7 @@ from typing import Any
 import numpy as np
 import pandas as pd
 from qiskit import QuantumCircuit
-from qiskit.circuit.library import efficient_su2, real_amplitudes, zz_feature_map
+from qiskit.circuit.library import efficient_su2, n_local, real_amplitudes, zz_feature_map
 from sklearn.feature_selection import mutual_info_classif
 
 ORDERED_QUANTUM_FEATURE_CANDIDATES: list[str] = [
@@ -26,8 +26,14 @@ ORDERED_QUANTUM_FEATURE_CANDIDATES: list[str] = [
     "hour_of_day",
 ]
 
-# Monotonic quantile scaling makes raw `amount` and `log_amount` identical; prefer `log_amount`.
 REDUNDANT_WITH_LOG_AMOUNT = {"amount"}
+
+SUPPORTED_ROTATION_GATES: dict[str, dict[str, Any]] = {
+    "ry": {"label": "RealAmplitudes (RY)", "blocks": ["ry"]},
+    "ry_rz": {"label": "EfficientSU2 (RY + RZ)", "blocks": ["ry", "rz"]},
+    "rx_ry": {"label": "n_local (RX + RY)", "blocks": ["rx", "ry"]},
+    "rx_ry_rz": {"label": "n_local (RX + RY + RZ)", "blocks": ["rx", "ry", "rz"]},
+}
 
 
 def select_quantum_features(
@@ -37,13 +43,9 @@ def select_quantum_features(
     num_qubits: int = 6,
     random_state: int = 42,
 ) -> tuple[list[str], dict[str, float]]:
-    """Select `num_qubits` high-signal, non-collinear features for quantum angle encoding.
-
-    When `y_train` is provided (from training split only), ranks non-constant features
-    by mutual information and filters highly correlated pairs (|r| > 0.92).
-    """
-    if not 2 <= num_qubits <= 8:
-        raise ValueError("num_qubits must be between 2 and 8 for tractable local quantum simulation.")
+    """Select `num_qubits` high-signal numeric features for quantum angle encoding."""
+    if not 2 <= num_qubits <= 12:
+        raise ValueError("num_qubits must be between 2 and 12 for local quantum simulation.")
 
     numeric_cols = [
         str(col)
@@ -74,7 +76,6 @@ def select_quantum_features(
             if col not in ranked:
                 ranked.append(col)
 
-    # Greedily pick top ranked features while avoiding near-duplicate collinear qubits
     selected: list[str] = []
     for col in ranked:
         if not selected:
@@ -94,7 +95,6 @@ def select_quantum_features(
         if len(selected) == num_qubits:
             break
 
-    # Fill remaining slots if collinearity filtering left fewer than num_qubits
     if len(selected) < num_qubits:
         for col in ranked + numeric_cols:
             if col not in selected:
@@ -118,24 +118,43 @@ def build_quantum_circuits(
     ansatz_reps: int = 3,
     entanglement: str = "linear",
     ansatz_type: str = "RealAmplitudes",
+    rotation_gates: str | None = None,
 ) -> tuple[QuantumCircuit, QuantumCircuit]:
-    """Build ZZFeatureMap encoding circuit and parameterized variational ansatz."""
+    """Build ZZFeatureMap encoding circuit and configurable variational ansatz."""
     feature_map = zz_feature_map(
         feature_dimension=num_qubits,
         reps=feature_map_reps,
         entanglement=entanglement,
     )
-    if ansatz_type.lower() == "efficientsu2":
+
+    gate_key = (rotation_gates or "").lower().strip()
+    if not gate_key:
+        gate_key = "ry_rz" if ansatz_type.lower() == "efficientsu2" else "ry"
+
+    if gate_key == "ry":
+        ansatz = real_amplitudes(
+            num_qubits=num_qubits,
+            reps=ansatz_reps,
+            entanglement=entanglement,
+        )
+    elif gate_key == "ry_rz":
         ansatz = efficient_su2(
             num_qubits=num_qubits,
             reps=ansatz_reps,
             entanglement=entanglement,
         )
-    else:
-        ansatz = real_amplitudes(
+    elif gate_key in ("rx_ry", "rx_ry_rz"):
+        blocks = SUPPORTED_ROTATION_GATES[gate_key]["blocks"]
+        ansatz = n_local(
             num_qubits=num_qubits,
-            reps=ansatz_reps,
+            rotation_blocks=blocks,
+            entanglement_blocks="cx",
             entanglement=entanglement,
+            reps=ansatz_reps,
+        )
+    else:
+        raise ValueError(
+            f"Unsupported rotation_gates '{rotation_gates}'. Choose from {list(SUPPORTED_ROTATION_GATES.keys())}."
         )
     return feature_map, ansatz
 
@@ -145,27 +164,37 @@ def describe_quantum_architecture(
     feature_map: QuantumCircuit,
     ansatz: QuantumCircuit,
     ansatz_name: str,
+    rotation_gates: str,
+    simulation_mode: str,
     selected_features: list[str],
     feature_scores: dict[str, float],
     scaling_method: str,
     decision_threshold: float,
     entanglement: str,
-    shots: int,
+    shots: int | None,
     optimizer_name: str,
+    learning_rate: float | None,
     maxiter: int,
 ) -> dict[str, Any]:
-    """Return structured, inspectable metadata describing the simulated quantum circuit."""
+    """Return structured metadata describing the simulated quantum circuit."""
     fm_decomposed = feature_map.decompose()
     ans_decomposed = ansatz.decompose()
 
     fm_ops = {str(k): int(v) for k, v in fm_decomposed.count_ops().items()}
     ans_ops = {str(k): int(v) for k, v in ans_decomposed.count_ops().items()}
 
+    backend_desc = (
+        "qiskit.primitives.StatevectorEstimator (Exact Statevector Simulation, Zero Shot Noise)"
+        if simulation_mode == "statevector"
+        else f"qiskit_aer.AerSimulator + SamplerV2 ({shots} shots)"
+    )
+
     return {
         "is_hardware": False,
-        "execution_backend": "qiskit_aer.AerSimulator (Classical Quantum Simulator)",
+        "simulation_mode": simulation_mode,
+        "execution_backend": backend_desc,
         "disclaimer": (
-            "Executed on a classical Qiskit Aer quantum circuit simulator, not physical quantum hardware."
+            "Executed on a classical quantum circuit simulator, not physical quantum hardware."
         ),
         "num_qubits": int(feature_map.num_qubits),
         "selected_features": list(selected_features),
@@ -184,6 +213,7 @@ def describe_quantum_architecture(
         },
         "ansatz": {
             "name": ansatz_name,
+            "rotation_gates": rotation_gates,
             "reps": int(getattr(ansatz, "reps", 3) or 3),
             "entanglement": entanglement,
             "trainable_parameters": int(ansatz.num_parameters),
@@ -191,7 +221,8 @@ def describe_quantum_architecture(
             "gate_counts": ans_ops,
             "diagram": str(ans_decomposed.draw(output="text")),
         },
-        "shots": int(shots),
+        "shots": int(shots) if shots is not None else None,
         "optimizer": optimizer_name,
+        "learning_rate": learning_rate,
         "maxiter": int(maxiter),
     }

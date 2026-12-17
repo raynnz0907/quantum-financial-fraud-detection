@@ -5,6 +5,7 @@ from __future__ import annotations
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
+from uuid import uuid4
 
 import pandas as pd
 from sqlalchemy import delete, func, select
@@ -28,6 +29,8 @@ logger = get_logger(__name__)
 
 def reset_database_data(db: Session) -> dict[str, int]:
     """Delete all ingested datasets, transactions, accounts, predictions, and alerts."""
+    from backend.app.services.graph_service import invalidate_graph_cache
+
     deleted_alerts = db.execute(delete(FraudAlert)).rowcount or 0
     deleted_preds = db.execute(delete(ModelPrediction)).rowcount or 0
     deleted_risks = db.execute(delete(AccountRiskScore)).rowcount or 0
@@ -35,6 +38,7 @@ def reset_database_data(db: Session) -> dict[str, int]:
     deleted_accts = db.execute(delete(Account)).rowcount or 0
     deleted_ds = db.execute(delete(DatasetInfo)).rowcount or 0
     db.commit()
+    invalidate_graph_cache()
     return {
         "datasets": int(deleted_ds),
         "transactions": int(deleted_txs),
@@ -87,7 +91,7 @@ def ingest_csv_dataset(
         reset_database_data(db)
 
     stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
-    dataset_tag = f"DS_{stamp}"
+    dataset_tag = f"DS_{stamp}_{uuid4().hex[:4].upper()}"
 
     if save_raw_copy and raw_bytes is not None:
         settings.data_raw_dir.mkdir(parents=True, exist_ok=True)
@@ -339,3 +343,31 @@ def list_transactions(
 def get_transaction_by_id(db: Session, transaction_id: str) -> Transaction | None:
     """Fetch a single transaction by its canonical transaction_id."""
     return db.scalar(select(Transaction).where(Transaction.transaction_id == transaction_id))
+
+
+def load_transactions_dataframe(db: Session) -> pd.DataFrame:
+    """Load all persisted transactions into a pandas DataFrame ordered chronologically."""
+    rows = db.scalars(select(Transaction).order_by(Transaction.timestamp.asc(), Transaction.id.asc())).all()
+    if not rows:
+        return pd.DataFrame()
+
+    return pd.DataFrame(
+        [
+            {
+                "transaction_id": tx.transaction_id,
+                "sender_account_id": tx.sender_account_id,
+                "receiver_account_id": tx.receiver_account_id,
+                "amount": tx.amount,
+                "transaction_type": tx.transaction_type,
+                "timestamp": tx.timestamp,
+                "status": tx.status,
+                "is_fraud_label": tx.is_fraud_label,
+                "old_balance_orig": tx.old_balance_orig,
+                "new_balance_orig": tx.new_balance_orig,
+                "old_balance_dest": tx.old_balance_dest,
+                "new_balance_dest": tx.new_balance_dest,
+                "is_synthetic": tx.is_synthetic,
+            }
+            for tx in rows
+        ]
+    )

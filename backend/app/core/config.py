@@ -37,12 +37,12 @@ class Settings(BaseSettings):
     max_upload_size_mb: int = 600
     default_timezone: str = "UTC"
 
-    # Scoring & Quantum Simulation Defaults
+    # Scoring & Quantum Simulation Defaults (tuned 8-qubit configuration)
     anomaly_threshold: float = 0.65
     risk_low_max: int = 39
     risk_medium_max: int = 69
-    quantum_max_qubits: int = 6
-    quantum_subset_size: int = 300
+    quantum_max_qubits: int = 8
+    quantum_subset_size: int = 400
 
     @field_validator("log_level")
     @classmethod
