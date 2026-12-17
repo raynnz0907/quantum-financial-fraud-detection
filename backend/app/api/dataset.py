@@ -1,16 +1,30 @@
-"""Dataset upload and summary API routes."""
+"""Dataset upload, raw dataset ingestion, and summary API routes."""
 
-from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile, status
+from typing import Any
+
+from fastapi import APIRouter, Body, Depends, File, Form, HTTPException, UploadFile, status
+from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
-from backend.app.core.config import get_settings
 from backend.app.core.security import read_validated_csv_upload, verify_api_key
 from backend.app.database.session import get_db
 from backend.app.schemas.dataset import DatasetSummaryResponse, DatasetUploadResponse
-from backend.app.services.dataset_service import get_dataset_summary, ingest_csv_dataset
+from backend.app.services.dataset_service import (
+    get_dataset_summary,
+    ingest_csv_dataset,
+    ingest_raw_dataset_subset,
+    list_raw_dataset_files,
+)
 from ml.preprocessing.data_loader import DatasetValidationError
 
 router = APIRouter(prefix="/dataset", tags=["Dataset"])
+
+
+class LoadRawDatasetRequest(BaseModel):
+    filename: str = Field(..., min_length=1)
+    max_rows: int = Field(default=5000, ge=100, le=100000)
+    dataset_name: str | None = None
+    is_synthetic: bool = True
 
 
 @router.post(
@@ -41,31 +55,36 @@ async def upload_dataset(
     return DatasetUploadResponse(**result)
 
 
+@router.get("/raw-files")
+def get_raw_datasets() -> dict[str, list[dict[str, Any]]]:
+    """List raw CSV datasets available in data/raw/."""
+    return {"files": list_raw_dataset_files()}
+
+
 @router.post(
-    "/load-sample",
+    "/load-raw",
     response_model=DatasetUploadResponse,
     status_code=status.HTTP_201_CREATED,
     dependencies=[Depends(verify_api_key)],
 )
-def load_sample_dataset(db: Session = Depends(get_db)) -> DatasetUploadResponse:
-    """Ingest the bundled synthetic PaySim demonstration dataset."""
-    settings = get_settings()
-    sample_path = settings.data_samples_dir / "sample_paysim_transactions.csv"
-    if not sample_path.exists():
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail=f"Sample dataset not found at {sample_path.name}.",
+def load_raw_dataset(
+    payload: LoadRawDatasetRequest = Body(...),
+    db: Session = Depends(get_db),
+) -> DatasetUploadResponse:
+    """Ingest a stratified slice from a dataset in data/raw/ into the database."""
+    try:
+        result = ingest_raw_dataset_subset(
+            db,
+            filename=payload.filename,
+            max_rows=payload.max_rows,
+            dataset_name=payload.dataset_name,
+            is_synthetic=payload.is_synthetic,
         )
+    except FileNotFoundError as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+    except DatasetValidationError as exc:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
 
-    raw_bytes = sample_path.read_bytes()
-    result = ingest_csv_dataset(
-        db,
-        filename=sample_path.name,
-        raw_bytes=raw_bytes,
-        dataset_name="PaySim Synthetic Sample",
-        is_synthetic=True,
-        save_raw_copy=False,
-    )
     return DatasetUploadResponse(**result)
 
 

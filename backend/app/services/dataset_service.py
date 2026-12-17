@@ -14,7 +14,11 @@ from backend.app.core.config import get_settings
 from backend.app.core.logging import get_logger
 from backend.app.database.models import Account, DatasetInfo, Transaction
 from backend.app.database.session import get_active_backend
-from ml.preprocessing.data_loader import LoadedDataset, load_transactions_from_csv
+from ml.preprocessing.data_loader import (
+    LoadedDataset,
+    load_stratified_raw_subset,
+    load_transactions_from_csv,
+)
 
 logger = get_logger(__name__)
 
@@ -40,30 +44,15 @@ def _clean_int(val: Any) -> int | None:
     return int(val)
 
 
-def ingest_csv_dataset(
+def _persist_loaded_dataset(
     db: Session,
+    loaded: LoadedDataset,
     *,
     filename: str,
-    raw_bytes: bytes,
     dataset_name: str | None = None,
     is_synthetic: bool = False,
-    save_raw_copy: bool = True,
 ) -> dict[str, Any]:
-    """Load, validate, and persist a CSV dataset along with its accounts and transactions."""
-    settings = get_settings()
-    stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
-    dataset_tag = f"DS_{stamp}"
-
-    if save_raw_copy:
-        settings.data_raw_dir.mkdir(parents=True, exist_ok=True)
-        raw_path = settings.data_raw_dir / f"{stamp}_{Path(filename).name}"
-        raw_path.write_bytes(raw_bytes)
-
-    loaded: LoadedDataset = load_transactions_from_csv(
-        raw_bytes,
-        dataset_tag=dataset_tag,
-        is_synthetic_default=is_synthetic,
-    )
+    """Persist a validated LoadedDataset and update Account/Transaction aggregates."""
     df = loaded.dataframe
     report = loaded.report
 
@@ -224,6 +213,86 @@ def ingest_csv_dataset(
         "accounts_upserted": int(accounts_upserted),
         "quality_report": report.to_dict(),
     }
+
+
+def ingest_csv_dataset(
+    db: Session,
+    *,
+    filename: str,
+    raw_bytes: bytes,
+    dataset_name: str | None = None,
+    is_synthetic: bool = False,
+    save_raw_copy: bool = True,
+) -> dict[str, Any]:
+    """Load, validate, and persist a CSV dataset along with its accounts and transactions."""
+    settings = get_settings()
+    stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+    dataset_tag = f"DS_{stamp}"
+
+    if save_raw_copy:
+        settings.data_raw_dir.mkdir(parents=True, exist_ok=True)
+        raw_path = settings.data_raw_dir / f"{stamp}_{Path(filename).name}"
+        raw_path.write_bytes(raw_bytes)
+
+    loaded: LoadedDataset = load_transactions_from_csv(
+        raw_bytes,
+        dataset_tag=dataset_tag,
+        is_synthetic_default=is_synthetic,
+    )
+    return _persist_loaded_dataset(
+        db,
+        loaded,
+        filename=filename,
+        dataset_name=dataset_name,
+        is_synthetic=is_synthetic,
+    )
+
+
+def list_raw_dataset_files() -> list[dict[str, Any]]:
+    """List CSV files available in data/raw/."""
+    settings = get_settings()
+    if not settings.data_raw_dir.exists():
+        return []
+    files: list[dict[str, Any]] = []
+    for p in sorted(settings.data_raw_dir.glob("*.csv")):
+        files.append(
+            {
+                "filename": p.name,
+                "size_mb": round(p.stat().st_size / (1024 * 1024), 2),
+            }
+        )
+    return files
+
+
+def ingest_raw_dataset_subset(
+    db: Session,
+    *,
+    filename: str,
+    max_rows: int = 5000,
+    dataset_name: str | None = None,
+    is_synthetic: bool = True,
+) -> dict[str, Any]:
+    """Stream a stratified slice from a file in data/raw/ and persist it into the database."""
+    settings = get_settings()
+    safe_name = Path(filename).name
+    target = settings.data_raw_dir / safe_name
+    if not target.exists():
+        raise FileNotFoundError(f"Raw dataset '{safe_name}' not found in data/raw/.")
+
+    stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+    loaded = load_stratified_raw_subset(
+        target,
+        max_rows=max_rows,
+        dataset_tag=f"RAW_{stamp}",
+        is_synthetic_default=is_synthetic,
+    )
+    return _persist_loaded_dataset(
+        db,
+        loaded,
+        filename=safe_name,
+        dataset_name=dataset_name or f"{target.stem} (Stratified {max_rows})",
+        is_synthetic=is_synthetic,
+    )
 
 
 def get_dataset_summary(db: Session) -> dict[str, Any]:

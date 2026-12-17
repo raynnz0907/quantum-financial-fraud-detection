@@ -34,7 +34,7 @@ class Settings(BaseSettings):
     database_url: str = f"sqlite:///{(PROJECT_ROOT / 'data' / 'quantum_fraud.db').as_posix()}"
 
     # Dataset & Uploads
-    max_upload_size_mb: int = 100
+    max_upload_size_mb: int = 1024
     default_timezone: str = "UTC"
 
     # Scoring & Quantum Simulation Defaults
@@ -74,10 +74,6 @@ class Settings(BaseSettings):
     @property
     def data_processed_dir(self) -> Path:
         return PROJECT_ROOT / "data" / "processed"
-
-    @property
-    def data_samples_dir(self) -> Path:
-        return PROJECT_ROOT / "data" / "samples"
 
     @property
     def models_dir(self) -> Path:

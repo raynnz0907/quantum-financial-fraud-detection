@@ -35,9 +35,8 @@ A full-stack financial fraud detection and AML monitoring platform combining cla
 │   ├── graph_metrics.py
 │   └── suspicious_patterns.py
 ├── data/
-│   ├── raw/
-│   ├── processed/
-│   └── samples/             # Bundled synthetic PaySim sample CSV
+│   ├── raw/                 # PaySim & IBM AML transaction datasets
+│   └── processed/
 ├── notebooks/               # EDA, Classical ML, Quantum ML, Graph Analysis notebooks
 ├── models/                  # Saved model artifacts
 ├── tests/                   # Automated unit & API integration tests
