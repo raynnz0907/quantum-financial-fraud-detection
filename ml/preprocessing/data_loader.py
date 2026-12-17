@@ -23,6 +23,8 @@ CANONICAL_ALIASES: dict[str, list[str]] = {
         "from_account",
         "source_account",
         "orig_account",
+        "account",
+        "sender_id",
     ],
     "receiver_account_id": [
         "receiver_account_id",
@@ -32,13 +34,40 @@ CANONICAL_ALIASES: dict[str, list[str]] = {
         "to_account",
         "dest_account",
         "destination_account",
+        "account.1",
+        "receiver_id",
     ],
-    "amount": ["amount", "transaction_amount", "tx_amount", "value"],
-    "transaction_type": ["transaction_type", "type", "tx_type", "category"],
+    "amount": [
+        "amount",
+        "transaction_amount",
+        "tx_amount",
+        "value",
+        "amount paid",
+        "amount_paid",
+        "amount received",
+        "amount_received",
+    ],
+    "transaction_type": [
+        "transaction_type",
+        "type",
+        "tx_type",
+        "category",
+        "payment format",
+        "payment_format",
+    ],
     "timestamp": ["timestamp", "transaction_timestamp", "tx_timestamp", "date", "datetime", "created_at"],
     "step": ["step", "time_step", "hour_step", "time"],
     "status": ["status", "transaction_status", "tx_status", "state"],
-    "is_fraud_label": ["is_fraud_label", "isfraud", "is_fraud", "fraud", "class", "label"],
+    "is_fraud_label": [
+        "is_fraud_label",
+        "isfraud",
+        "is_fraud",
+        "fraud",
+        "class",
+        "label",
+        "is laundering",
+        "is_laundering",
+    ],
     "old_balance_orig": ["oldbalanceorg", "old_balance_orig", "sender_old_balance"],
     "new_balance_orig": ["newbalanceorig", "new_balance_orig", "sender_new_balance"],
     "old_balance_dest": ["oldbalancedest", "old_balance_dest", "receiver_old_balance"],
@@ -113,6 +142,11 @@ def _detect_source_format(mapping: dict[str, str], raw_columns: list[str]) -> st
         return "paysim"
     if {"v1", "v2", "amount", "class"}.issubset(lowered_cols):
         return "credit_card_fraud"
+    if {"is laundering", "payment format"}.issubset(lowered_cols) or {
+        "is_laundering",
+        "payment_format",
+    }.issubset(lowered_cols):
+        return "ibm_aml"
     if {"sender_account_id", "receiver_account_id", "amount"}.issubset(set(mapping.keys())):
         return "standard_aml"
     return "custom_csv"
@@ -158,6 +192,8 @@ def load_transactions_from_csv(
     dataset_tag: str = "DS",
     is_synthetic_default: bool = False,
     base_timestamp: datetime = DEFAULT_BASE_TIMESTAMP,
+    max_rows: int | None = None,
+    random_state: int = 42,
 ) -> LoadedDataset:
     """Load, validate, and normalize a transaction CSV into the canonical platform schema."""
     try:
@@ -302,7 +338,42 @@ def load_transactions_from_csv(
 
     normalized = normalized.sort_values("timestamp").reset_index(drop=True)
 
+    if max_rows is not None and max_rows > 0 and len(normalized) > max_rows:
+        if has_fraud_labels and normalized["is_fraud_label"].notna().any():
+            fraud_df = normalized.loc[normalized["is_fraud_label"] == 1]
+            normal_df = normalized.loc[normalized["is_fraud_label"] != 1]
+            max_fraud = min(len(fraud_df), max_rows // 2)
+            fraud_sample = (
+                fraud_df.sample(n=max_fraud, random_state=random_state)
+                if len(fraud_df) > max_fraud
+                else fraud_df
+            )
+            remaining = max_rows - len(fraud_sample)
+            normal_sample = (
+                normal_df.sample(n=remaining, random_state=random_state)
+                if len(normal_df) > remaining
+                else normal_df
+            )
+            normalized = (
+                pd.concat([fraud_sample, normal_sample], ignore_index=True)
+                .sort_values("timestamp")
+                .reset_index(drop=True)
+            )
+            warnings.append(
+                f"Stratified-sampled {len(normalized)} rows (preserving {len(fraud_sample)} fraud cases) "
+                f"from {total_rows} total rows due to max_rows={max_rows}."
+            )
+        else:
+            normalized = (
+                normalized.sample(n=max_rows, random_state=random_state)
+                .sort_values("timestamp")
+                .reset_index(drop=True)
+            )
+            warnings.append(f"Sampled {len(normalized)} rows from {total_rows} total rows due to max_rows={max_rows}.")
+
     valid_rows = int(len(normalized))
+    if has_fraud_labels:
+        fraud_count = int((normalized["is_fraud_label"] == 1).sum())
     invalid_rows = invalid_amount_rows + invalid_account_rows
 
     date_min = normalized["timestamp"].min().to_pydatetime() if valid_rows > 0 else None

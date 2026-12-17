@@ -123,16 +123,3 @@ def test_reject_non_csv_upload(test_client: TestClient) -> None:
     )
     assert resp.status_code == 400
 
-
-def test_load_bundled_sample_dataset(test_client: TestClient) -> None:
-    resp = test_client.post("/api/dataset/load-sample")
-    assert resp.status_code == 201
-    payload = resp.json()
-    assert payload["inserted_transactions"] == 203
-    assert payload["dataset"]["source_format"] == "paysim"
-    assert payload["dataset"]["fraud_count"] == 23
-
-    summary = test_client.get("/api/dataset/summary").json()
-    assert summary["total_transactions"] == 203
-    assert summary["total_fraud_labeled"] == 23
-

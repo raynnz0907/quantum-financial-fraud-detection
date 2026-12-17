@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import io
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
@@ -24,7 +25,27 @@ from ml.preprocessing.data_loader import load_transactions_from_csv
 from ml.preprocessing.features import engineer_transaction_features
 from ml.preprocessing.pipeline import TransactionPreprocessor, stratified_transaction_split
 
-SAMPLE_CSV_PATH = Path(__file__).resolve().parents[1] / "data" / "samples" / "sample_paysim_transactions.csv"
+
+def _make_test_paysim_csv_bytes() -> bytes:
+    """Build an in-memory PaySim-formatted CSV solely for automated unit/API tests."""
+    lines = [
+        "step,type,amount,nameOrig,oldbalanceOrg,newbalanceOrig,nameDest,oldbalanceDest,newbalanceDest,isFraud,isFlaggedFraud"
+    ]
+    for i in range(85):
+        tx_type = "PAYMENT" if i % 2 == 0 else "CASH_IN"
+        amt = 150.0 + (i % 15) * 40.0
+        old_o = 10000.0
+        new_o = old_o - amt if tx_type == "PAYMENT" else old_o + amt
+        lines.append(
+            f"{(i % 24) + 1},{tx_type},{amt:.2f},C{100 + (i % 20)},{old_o:.2f},{new_o:.2f},M{200 + (i % 10)},500.00,{500.0 + amt:.2f},0,0"
+        )
+    for j in range(15):
+        tx_type = "TRANSFER" if j % 2 == 0 else "CASH_OUT"
+        amt = 45000.0 + j * 1500.0
+        lines.append(
+            f"{25 + (j % 5)},{tx_type},{amt:.2f},C{900 + j},{amt:.2f},0.00,C{950 + j},0.00,{amt:.2f},1,0"
+        )
+    return "\n".join(lines).encode("utf-8")
 
 
 @pytest.fixture()
@@ -88,7 +109,7 @@ def test_causal_feature_engineering_no_future_leakage() -> None:
 
 
 def test_preprocessor_fits_strictly_on_training_split() -> None:
-    loaded = load_transactions_from_csv(SAMPLE_CSV_PATH, dataset_tag="SPLIT")
+    loaded = load_transactions_from_csv(_make_test_paysim_csv_bytes(), dataset_tag="SPLIT")
     train_df, test_df, _, _ = stratified_transaction_split(loaded.dataframe, test_size=0.2, random_state=42)
 
     prep = TransactionPreprocessor()
@@ -106,9 +127,9 @@ def test_preprocessor_fits_strictly_on_training_split() -> None:
 
 
 def test_isolation_forest_flags_behavioural_outlier_without_labels() -> None:
-    loaded = load_transactions_from_csv(SAMPLE_CSV_PATH, dataset_tag="ANOM")
+    loaded = load_transactions_from_csv(_make_test_paysim_csv_bytes(), dataset_tag="ANOM")
     df_unlabeled = loaded.dataframe.drop(columns=["is_fraud_label"])
-    normal_subset = df_unlabeled.iloc[:150].copy()
+    normal_subset = df_unlabeled.iloc[:80].copy()
 
     detector = BehaviouralAnomalyDetector(threshold=0.65, random_state=42)
     detector.fit(normal_subset)
@@ -137,7 +158,7 @@ def test_isolation_forest_flags_behavioural_outlier_without_labels() -> None:
 
 
 def test_classical_training_persistence_evaluation_and_shap(tmp_path: Path) -> None:
-    loaded = load_transactions_from_csv(SAMPLE_CSV_PATH, dataset_tag="TRAIN")
+    loaded = load_transactions_from_csv(_make_test_paysim_csv_bytes(), dataset_tag="TRAIN")
     models_dir = tmp_path / "models"
 
     report = train_classical_and_anomaly_suite(
@@ -173,8 +194,12 @@ def test_ml_training_and_performance_api_end_to_end(isolated_api_client: TestCli
     assert pre.status_code == 200
     assert pre.json()["trained"] is False
 
-    # Load sample dataset into SQLite
-    load_resp = isolated_api_client.post("/api/dataset/load-sample")
+    # Upload in-memory test CSV into SQLite
+    load_resp = isolated_api_client.post(
+        "/api/dataset/upload",
+        files={"file": ("paysim_unit.csv", io.BytesIO(_make_test_paysim_csv_bytes()), "text/csv")},
+        data={"dataset_name": "Unit Test PaySim", "is_synthetic": "true"},
+    )
     assert load_resp.status_code == 201
 
     # Train models via API
@@ -184,7 +209,7 @@ def test_ml_training_and_performance_api_end_to_end(isolated_api_client: TestCli
     )
     assert train_resp.status_code == 200
     train_data = train_resp.json()
-    assert train_data["predictions_persisted"] == 203 * 4
+    assert train_data["predictions_persisted"] == 100 * 4
     assert len(train_data["models"]) == 4
 
     # Verify performance and comparison endpoints return real persisted metrics
@@ -198,4 +223,22 @@ def test_ml_training_and_performance_api_end_to_end(isolated_api_client: TestCli
     session_factory = get_session_factory()
     with session_factory() as db:
         count = db.query(ModelPrediction).count()
-        assert count == 203 * 4
+        assert count == 100 * 4
+
+    # Verify reset endpoint clears database cleanly
+    reset_resp = isolated_api_client.post("/api/dataset/reset")
+    assert reset_resp.status_code == 200
+    assert reset_resp.json()["deleted"]["transactions"] == 100
+
+
+def test_ibm_aml_format_and_stratified_max_rows() -> None:
+    rows = ["Timestamp,Account,Account.1,Amount Paid,Payment Format,Is Laundering"]
+    for i in range(40):
+        fraud = 1 if i < 6 else 0
+        rows.append(f"2026-01-02 10:{i:02d}:00,ACC_{i},ACC_{i+100},{100.0 + i * 50},ACH,{fraud}")
+    csv_bytes = "\n".join(rows).encode("utf-8")
+
+    loaded = load_transactions_from_csv(csv_bytes, dataset_tag="AML", max_rows=20)
+    assert loaded.report.source_format == "ibm_aml"
+    assert loaded.report.valid_rows == 20
+    assert loaded.report.fraud_count == 6

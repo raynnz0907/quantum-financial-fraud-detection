@@ -7,16 +7,42 @@ from pathlib import Path
 from typing import Any
 
 import pandas as pd
-from sqlalchemy import func, select
+from sqlalchemy import delete, func, select
 from sqlalchemy.orm import Session
 
 from backend.app.core.config import get_settings
 from backend.app.core.logging import get_logger
-from backend.app.database.models import Account, DatasetInfo, Transaction
+from backend.app.database.models import (
+    Account,
+    AccountRiskScore,
+    DatasetInfo,
+    FraudAlert,
+    ModelPrediction,
+    Transaction,
+)
 from backend.app.database.session import get_active_backend
 from ml.preprocessing.data_loader import LoadedDataset, load_transactions_from_csv
 
 logger = get_logger(__name__)
+
+
+def reset_database_data(db: Session) -> dict[str, int]:
+    """Delete all ingested datasets, transactions, accounts, predictions, and alerts."""
+    deleted_alerts = db.execute(delete(FraudAlert)).rowcount or 0
+    deleted_preds = db.execute(delete(ModelPrediction)).rowcount or 0
+    deleted_risks = db.execute(delete(AccountRiskScore)).rowcount or 0
+    deleted_txs = db.execute(delete(Transaction)).rowcount or 0
+    deleted_accts = db.execute(delete(Account)).rowcount or 0
+    deleted_ds = db.execute(delete(DatasetInfo)).rowcount or 0
+    db.commit()
+    return {
+        "datasets": int(deleted_ds),
+        "transactions": int(deleted_txs),
+        "accounts": int(deleted_accts),
+        "predictions": int(deleted_preds),
+        "alerts": int(deleted_alerts),
+        "account_risk_scores": int(deleted_risks),
+    }
 
 
 def _infer_account_type(account_id: str) -> str:
@@ -44,25 +70,35 @@ def ingest_csv_dataset(
     db: Session,
     *,
     filename: str,
-    raw_bytes: bytes,
+    raw_bytes: bytes | None = None,
+    source_path: Path | None = None,
     dataset_name: str | None = None,
     is_synthetic: bool = False,
     save_raw_copy: bool = True,
+    max_rows: int | None = None,
+    replace_existing: bool = False,
 ) -> dict[str, Any]:
     """Load, validate, and persist a CSV dataset along with its accounts and transactions."""
+    if raw_bytes is None and source_path is None:
+        raise ValueError("Either raw_bytes or source_path must be provided.")
+
     settings = get_settings()
+    if replace_existing:
+        reset_database_data(db)
+
     stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
     dataset_tag = f"DS_{stamp}"
 
-    if save_raw_copy:
+    if save_raw_copy and raw_bytes is not None:
         settings.data_raw_dir.mkdir(parents=True, exist_ok=True)
         raw_path = settings.data_raw_dir / f"{stamp}_{Path(filename).name}"
         raw_path.write_bytes(raw_bytes)
 
     loaded: LoadedDataset = load_transactions_from_csv(
-        raw_bytes,
+        source_path if source_path is not None else raw_bytes,  # type: ignore[arg-type]
         dataset_tag=dataset_tag,
         is_synthetic_default=is_synthetic,
+        max_rows=max_rows,
     )
     df = loaded.dataframe
     report = loaded.report

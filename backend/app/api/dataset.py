@@ -3,11 +3,14 @@
 from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile, status
 from sqlalchemy.orm import Session
 
-from backend.app.core.config import get_settings
 from backend.app.core.security import read_validated_csv_upload, verify_api_key
 from backend.app.database.session import get_db
 from backend.app.schemas.dataset import DatasetSummaryResponse, DatasetUploadResponse
-from backend.app.services.dataset_service import get_dataset_summary, ingest_csv_dataset
+from backend.app.services.dataset_service import (
+    get_dataset_summary,
+    ingest_csv_dataset,
+    reset_database_data,
+)
 from ml.preprocessing.data_loader import DatasetValidationError
 
 router = APIRouter(prefix="/dataset", tags=["Dataset"])
@@ -23,6 +26,8 @@ async def upload_dataset(
     file: UploadFile = File(...),
     dataset_name: str | None = Form(default=None),
     is_synthetic: bool = Form(default=False),
+    max_rows: int | None = Form(default=None, ge=10),
+    replace_existing: bool = Form(default=False),
     db: Session = Depends(get_db),
 ) -> DatasetUploadResponse:
     """Upload, validate, and ingest a CSV transaction dataset."""
@@ -34,6 +39,8 @@ async def upload_dataset(
             raw_bytes=raw_bytes,
             dataset_name=dataset_name,
             is_synthetic=is_synthetic,
+            max_rows=max_rows,
+            replace_existing=replace_existing,
         )
     except DatasetValidationError as exc:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
@@ -42,31 +49,13 @@ async def upload_dataset(
 
 
 @router.post(
-    "/load-sample",
-    response_model=DatasetUploadResponse,
-    status_code=status.HTTP_201_CREATED,
+    "/reset",
     dependencies=[Depends(verify_api_key)],
 )
-def load_sample_dataset(db: Session = Depends(get_db)) -> DatasetUploadResponse:
-    """Ingest the bundled synthetic PaySim demonstration dataset."""
-    settings = get_settings()
-    sample_path = settings.data_samples_dir / "sample_paysim_transactions.csv"
-    if not sample_path.exists():
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail=f"Sample dataset not found at {sample_path.name}.",
-        )
-
-    raw_bytes = sample_path.read_bytes()
-    result = ingest_csv_dataset(
-        db,
-        filename=sample_path.name,
-        raw_bytes=raw_bytes,
-        dataset_name="PaySim Synthetic Sample",
-        is_synthetic=True,
-        save_raw_copy=False,
-    )
-    return DatasetUploadResponse(**result)
+def clear_datasets(db: Session = Depends(get_db)) -> dict:
+    """Clear all ingested datasets, transactions, accounts, predictions, and alerts."""
+    deleted = reset_database_data(db)
+    return {"status": "cleared", "deleted": deleted}
 
 
 @router.get("/summary", response_model=DatasetSummaryResponse)

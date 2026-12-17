@@ -1,0 +1,35 @@
+{
+	"folders": [
+		{
+			"path": "."
+		},
+		{
+			"path": "../../Downloads/fraud-milestone1/data"
+		},
+		{
+			"path": "../../Downloads/fraud-milestone1/ml"
+		},
+		{
+			"path": "../../Downloads/fraud-milestone1/models"
+		},
+		{
+			"path": "../../Downloads/fraud-milestone1/notebooks"
+		},
+		{
+			"path": "../../Downloads/fraud-milestone1/scripts"
+		},
+		{
+			"path": "../../Downloads/fraud-milestone1/tests"
+		},
+		{
+			"path": "../../Downloads/fraud-milestone1/backend"
+		},
+		{
+			"path": "../../Downloads/fraud-milestone1/frontend"
+		},
+		{
+			"path": "../../Downloads/fraud-milestone1/graph"
+		}
+	],
+	"settings": {}
+}
