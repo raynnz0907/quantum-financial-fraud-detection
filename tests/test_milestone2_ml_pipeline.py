@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import io
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
@@ -24,7 +25,30 @@ from ml.preprocessing.data_loader import load_transactions_from_csv
 from ml.preprocessing.features import engineer_transaction_features
 from ml.preprocessing.pipeline import TransactionPreprocessor, stratified_transaction_split
 
-SAMPLE_CSV_PATH = Path(__file__).resolve().parents[1] / "data" / "samples" / "sample_paysim_transactions.csv"
+
+def _build_paysim_test_csv_bytes(n_normal: int = 180, n_fraud: int = 23) -> bytes:
+    """Create deterministic PaySim-shaped CSV bytes (203 rows) for unit tests."""
+    rng = np.random.default_rng(42)
+    rows: list[str] = [
+        "step,type,amount,nameOrig,oldbalanceOrg,newbalanceOrig,nameDest,oldbalanceDest,newbalanceDest,isFraud,isFlaggedFraud"
+    ]
+    for i in range(n_normal):
+        step = 1 + (i % 24)
+        tx_type = "PAYMENT" if i % 2 == 0 else "CASH_IN"
+        amt = round(float(rng.uniform(50.0, 2500.0)), 2)
+        old_org = round(amt + float(rng.uniform(500.0, 20000.0)), 2)
+        new_org = round(old_org - amt, 2) if tx_type == "PAYMENT" else round(old_org + amt, 2)
+        orig = f"C{1000 + (i % 35)}"
+        dest = f"M{2000 + (i % 30)}"
+        rows.append(f"{step},{tx_type},{amt},{orig},{old_org},{new_org},{dest},1000.0,1000.0,0,0")
+    for j in range(n_fraud):
+        step = 25 + j
+        tx_type = "TRANSFER" if j % 2 == 0 else "CASH_OUT"
+        amt = round(float(rng.uniform(25000.0, 180000.0)), 2)
+        orig = f"C{9000 + (j % 8)}"
+        dest = f"C{9500 + (j % 6)}"
+        rows.append(f"{step},{tx_type},{amt},{orig},{amt},0.0,{dest},0.0,{amt},1,0")
+    return "\n".join(rows).encode("utf-8")
 
 
 @pytest.fixture()
@@ -88,7 +112,7 @@ def test_causal_feature_engineering_no_future_leakage() -> None:
 
 
 def test_preprocessor_fits_strictly_on_training_split() -> None:
-    loaded = load_transactions_from_csv(SAMPLE_CSV_PATH, dataset_tag="SPLIT")
+    loaded = load_transactions_from_csv(_build_paysim_test_csv_bytes(), dataset_tag="SPLIT")
     train_df, test_df, _, _ = stratified_transaction_split(loaded.dataframe, test_size=0.2, random_state=42)
 
     prep = TransactionPreprocessor()
@@ -106,7 +130,7 @@ def test_preprocessor_fits_strictly_on_training_split() -> None:
 
 
 def test_isolation_forest_flags_behavioural_outlier_without_labels() -> None:
-    loaded = load_transactions_from_csv(SAMPLE_CSV_PATH, dataset_tag="ANOM")
+    loaded = load_transactions_from_csv(_build_paysim_test_csv_bytes(), dataset_tag="ANOM")
     df_unlabeled = loaded.dataframe.drop(columns=["is_fraud_label"])
     normal_subset = df_unlabeled.iloc[:150].copy()
 
@@ -137,7 +161,7 @@ def test_isolation_forest_flags_behavioural_outlier_without_labels() -> None:
 
 
 def test_classical_training_persistence_evaluation_and_shap(tmp_path: Path) -> None:
-    loaded = load_transactions_from_csv(SAMPLE_CSV_PATH, dataset_tag="TRAIN")
+    loaded = load_transactions_from_csv(_build_paysim_test_csv_bytes(), dataset_tag="TRAIN")
     models_dir = tmp_path / "models"
 
     report = train_classical_and_anomaly_suite(
@@ -173,8 +197,12 @@ def test_ml_training_and_performance_api_end_to_end(isolated_api_client: TestCli
     assert pre.status_code == 200
     assert pre.json()["trained"] is False
 
-    # Load sample dataset into SQLite
-    load_resp = isolated_api_client.post("/api/dataset/load-sample")
+    # Upload test dataset into isolated SQLite DB
+    load_resp = isolated_api_client.post(
+        "/api/dataset/upload",
+        files={"file": ("paysim_test.csv", io.BytesIO(_build_paysim_test_csv_bytes()), "text/csv")},
+        data={"dataset_name": "Test PaySim", "is_synthetic": "true"},
+    )
     assert load_resp.status_code == 201
 
     # Train models via API
